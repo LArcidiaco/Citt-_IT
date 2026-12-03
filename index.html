@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clima delle città italiane</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#222}
+header{background:#1b3a5c;color:#fff;padding:16px 24px}
+main{max-width:1100px;margin:auto;padding:16px}
+h2{font-size:1.15em;margin:28px 0 10px;color:#1b3a5c}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.card{background:#fff;border-radius:8px;padding:14px;box-shadow:0 1px 3px #0002;flex:1;min-width:170px}
+.kpi{font-size:1.5em;font-weight:700}
+.kpi small{font-size:.55em;font-weight:400}
+select,button{padding:6px 10px;font-size:1em}
+small{color:#666}
+.warn{background:#fff4e5;border-left:4px solid #e69500;padding:8px 12px;border-radius:4px;margin:6px 0}
+.bad{background:#fdecea;border-left-color:#d6453d}
+.info{background:#e8f0f8;border-left-color:#1b3a5c}
+#warnings:empty{display:none}
+table{border-collapse:collapse;width:100%;font-size:.85em}
+th,td{padding:4px 6px;border-bottom:1px solid #e3e6ea;text-align:right}
+th:first-child,td:first-child{text-align:left}
+.legend-sw{display:inline-block;width:12px;height:12px;vertical-align:middle;margin:0 4px 0 10px;border-radius:2px}
+.scroll{overflow-x:auto}
+@media (max-width:600px){header{padding:12px 16px}main{padding:10px}.kpi{font-size:1.25em}}
+</style></head><body>
+<header><h1 style="margin:0;font-size:1.6em">Clima delle città italiane: temperature, notti tropicali e ondate di calore</h1>
+<small style="color:#cde">Osservazioni giornaliere di stazione: NOAA GSOD 1963-2024 + OGIMET (synop) dal 2025. Normale e soglie: 1991-2020.</small></header>
+<main>
+<div class="card row" style="align-items:center">
+<label>Città: <select id="city"></select></label>
+<label>Anno: <select id="year"></select></label>
+<span id="status"></span></div>
+<div id="warnings"></div>
+
+<div class="row">
+<div class="card"><small>Anomalia media di Tm</small><div class="kpi" id="k1">-</div></div>
+<div class="card"><small>Tmax più alta</small><div class="kpi" id="k2">-</div></div>
+<div class="card"><small>Notti tropicali (Tmin &gt; 20 °C)</small><div class="kpi" id="k3">-</div></div>
+<div class="card"><small>Giorni in ondata di calore</small><div class="kpi" id="k4">-</div></div>
+<div class="card"><small>Copertura dati (Tmax e Tmin)</small><div class="kpi" id="k5">-</div></div>
+</div>
+
+<div class="card"><canvas id="c1" height="110"></canvas></div><br>
+<div class="card"><canvas id="c2" height="110"></canvas>
+<small>Punti rossi: giorni in ondata di calore (≥ <span class="p-hw"></span> giorni consecutivi con Tmax sopra il 90° percentile, maggio-settembre).</small></div><br>
+<div class="card"><canvas id="c3" height="80"></canvas></div>
+
+<h2>Serie storica della città</h2>
+<p><small><span class="legend-sw" style="background:#bbb"></span>anno con copertura &lt; 90% (o anno in corso): valore poco affidabile
+<span class="legend-sw" style="background:#f3e3c3"></span>dati OGIMET dal 2025</small></p>
+<div class="card"><canvas id="c4" height="100"></canvas></div><br>
+<div class="card"><canvas id="c5" height="100"></canvas>
+<small>Per notti tropicali e ondate la copertura richiesta è quella di maggio-settembre.</small></div>
+
+<h2>Confronto tra città</h2>
+<div class="card">
+<label>Indicatore: <select id="ind">
+<option value="tm_anom">Anomalia media annua di Tm (°C)</option>
+<option value="tr">Notti tropicali (Tmin &gt; 20 °C)</option>
+<option value="hw_days">Giorni in ondata di calore</option>
+<option value="tx35">Giorni con Tmax &gt; 35 °C</option>
+<option value="su">Giorni estivi (Tmax &gt; 25 °C)</option>
+</select></label>
+<label style="margin-left:12px"><input type="checkbox" id="smooth" checked> media mobile 11 anni</label>
+<canvas id="c6" height="120"></canvas>
+<small>Gli anni con copertura insufficiente sono esclusi (interruzioni nelle linee). La media mobile richiede almeno 8 anni validi su 11.</small></div>
+
+<h2>Qualità dei dati</h2>
+<div class="card scroll"><table id="qc"></table>
+<p><small id="qcnote"></small></p></div><br>
+<div class="card scroll"><b>Diagnostica del cambio di fonte</b><table id="diag"></table>
+<p><small>Senza periodo di sovrapposizione il salto in Tmax/Tmin al 2025 non è stimabile. Qui si vede se cambiano le relazioni interne fra variabili: variazioni di diversi decimi di grado (es. Reggio Calabria, Perugia, Firenze) indicano che le due fonti non misurano le grandezze allo stesso modo. Le anomalie dal 2025 vanno lette con questa cautela.</small></p></div>
+
+<h2>Metodo</h2>
+<div class="card"><small id="method"></small></div>
+<p><small>Fonti: NOAA NCEI Global Surface Summary of the Day (GSOD); OGIMET (riepiloghi giornalieri synop).</small></p>
+</main>
+<script>
+const MESI=["Gen","Feb","Mar","Apr","Mag","Giu","Lug","Ago","Set","Ott","Nov","Dic"];
+const PAL=["#1b3a5c","#d6453d","#3a78c2","#e69500","#2a9d8f","#8e44ad","#6b8e23","#c2185b","#555"];
+const $=id=>document.getElementById(id);
+let META,charts={},cache={}; 
+const fmt=(v,d=1)=>v==null?"n.d.":(v>=0?"+":"")+v.toFixed(d);
+const doyLeap=s=>{const t=new Date("2000-"+s.slice(5,10)+"T00:00:00Z");return Math.round((t-Date.UTC(2000,0,1))/864e5)};
+const addDays=(s,n)=>new Date(Date.parse(s+"T00:00:00Z")+n*864e5).toISOString().slice(0,10);
+const mm=(a,w)=>a.map((_,i)=>{let s=0,n=0;for(let j=i-w;j<=i+w;j++){if(j>=0&&j<a.length&&a[j]!=null){s+=a[j];n++}}return n?s/n:null});
+function draw(id,cfg){if(charts[id])charts[id].destroy();charts[id]=new Chart($(id),cfg);}
+// fascia OGIMET sullo sfondo dei grafici annuali
+//const srcBand={id:'srcBand',beforeDatasetsDraw(c,_,o){if(!o||o.from==null)return;const x=c.scales.x,a=c.chartArea;
+// const i=x.getLabels().indexOf(o.from);if(i<0)return;const px=x.getPixelForValue(i)-(x.width/x.getLabels().length)/2;
+// c.ctx.save();c.ctx.fillStyle='#f3e3c3';c.ctx.fillRect(px,a.top,a.right-px,a.bottom-a.top);
+// c.ctx.fillStyle='#8a6d3b';c.ctx.font='11px system-ui';c.ctx.fillText('OGIMET',px+4,a.top+12);c.ctx.restore();}};
+//if(typeof Chart!=='undefined')Chart.register(srcBand);
+
+// fallback per apertura da file (doppio clic): fetch() è bloccato, si carica data/data.js via <script>
+const loadScript=src=>new Promise((ok,ko)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>ko(new Error('impossibile caricare '+src));document.head.appendChild(e);});
+async function city(k){if(window.CLIMA_DATA)return window.CLIMA_DATA.cities[k];if(!cache[k]){const r=await fetch(`data/${k}.json`);if(!r.ok)throw new Error("File dati mancante: "+k);cache[k]=await r.json();}return cache[k];}
+const ann=(k)=>META.annual.filter(r=>r.city===k);
+
+function fillYears(){
+ const ys=ann($('city').value).map(r=>r.year).sort((a,b)=>b-a);const prev=+$('year').value;
+ $('year').innerHTML="";ys.forEach(y=>$('year').add(new Option(y,y)));
+ if(ys.includes(prev))$('year').value=prev;
+}
+
+async function run(){
+ const st=$('status');st.textContent=" Caricamento...";
+ try{
+ const k=$('city').value,Y=+$('year').value,D=await city(k),P=META.params;
+ const A=ann(k),R=A.find(r=>r.year===Y);
+ // estrazione anno selezionato
+ const i0=Math.max(0,Math.round((Date.UTC(Y,0,1)-Date.parse(D.start+"T00:00:00Z"))/864e5));
+ const i1=Math.min(D.tmax.length-1,Math.round((Date.UTC(Y,11,31)-Date.parse(D.start+"T00:00:00Z"))/864e5));
+ const days=[],tx=[],tn=[],tm=[],cl=[],an=[],p90=[],ctx=[],hw=[];
+ for(let i=i0;i<=i1;i++){const d=addDays(D.start,i),q=doyLeap(d);days.push(d);
+  const a=D.tmax[i],b=D.tmin[i];tx.push(a);tn.push(b);const m=(a!=null&&b!=null)?(a+b)/2:null;tm.push(m);
+  cl.push(D.clim.tm[q]);an.push(m==null?null:+(m-D.clim.tm[q]).toFixed(2));p90.push(D.clim.tmax_p90[q]);ctx.push(D.clim.tmax[q]);
+  hw.push(D.hw[i]==="1"?a:null);}
+ // avvisi
+ const w=[];
+ if(Y>=2025)w.push(`<div class="warn">Dati ${Y} da <b>OGIMET</b> (riepiloghi synop), non da GSOD. Le due fonti non hanno un periodo di sovrapposizione: le anomalie possono contenere un salto dovuto al cambio di fonte, non stimabile con questi dati.</div>`);
+ if(R.partial_year)w.push(`<div class="warn info">Anno in corso: dati fino al ${D.end}. Indicatori annuali parziali.</div>`);
+ if(!R.ok_year)w.push(`<div class="warn bad">Copertura annua ${(100*R.cov).toFixed(0)}% (&lt; ${100*P.cov_min}%): anomalia media e conteggi annuali non affidabili.</div>`);
+ else if(!R.ok_summer)w.push(`<div class="warn bad">Copertura maggio-settembre ${(100*R.cov_summer).toFixed(0)}%: notti tropicali e ondate di calore sottostimate.</div>`);
+ $('warnings').innerHTML=w.join("");
+ // KPI
+ $('k1').innerHTML=R.tm_anom==null?"n.d.":fmt(R.tm_anom,2)+" °C";
+ let im=-1;tx.forEach((v,i)=>{if(v!=null&&(im<0||v>tx[im]))im=i});
+ $('k2').innerHTML=im<0?"n.d.":`${tx[im].toFixed(1)} °C <small>(${days[im]})</small>`;
+ $('k3').innerHTML=R.tr+(R.ok_summer?"":" <small>⚠ copertura</small>");
+ $('k4').innerHTML=`${R.hw_days} <small>(${R.hw_events} eventi, max ${R.hw_maxlen} gg)</small>`;
+ $('k5').innerHTML=`${(100*R.cov).toFixed(0)}% <small>mag-set ${(100*R.cov_summer).toFixed(0)}%</small>`;
+ const lab=`${D.label} – ${Y}`;
+ draw('c1',{type:'bar',data:{labels:days,datasets:[
+  {label:'Anomalia giornaliera di Tm (°C)',data:an,backgroundColor:an.map(v=>v>=0?'#d6453d':'#3a78c2')},
+  {type:'line',label:'Media mobile 7 gg',data:mm(an,3),borderColor:'#000',pointRadius:0,borderWidth:2}]},
+  options:{plugins:{title:{display:true,text:`${lab}: anomalia giornaliera di Tm=(Tmax+Tmin)/2 vs ${P.base.join('-')}`}},scales:{x:{ticks:{maxTicksLimit:12}}}}});
+ draw('c2',{type:'line',data:{labels:days,datasets:[
+  {label:'Tmax',data:tx,borderColor:'#d6453d',pointRadius:0,borderWidth:1.5,spanGaps:false},
+  {label:'Tmax normale',data:ctx,borderColor:'#555',borderDash:[5,4],pointRadius:0,borderWidth:1},
+  {label:`Soglia p${P.p} Tmax`,data:p90,borderColor:'#e69500',borderDash:[2,2],pointRadius:0,borderWidth:1.5},
+  {label:'Giorno in ondata',data:hw,borderColor:'#b00',backgroundColor:'#b00',showLine:false,pointRadius:3}]},
+  options:{plugins:{title:{display:true,text:`${lab}: temperatura massima, normale e soglia del 90° percentile (°C)`}},scales:{x:{ticks:{maxTicksLimit:12}}}}});
+ const ms=Array(12).fill(0),mc=Array(12).fill(0),md=Array(12).fill(0);
+ days.forEach((d,i)=>{const m=+d.slice(5,7)-1;md[m]++;if(an[i]!=null){ms[m]+=an[i];mc[m]++}});
+ const mon=ms.map((s,i)=>mc[i]>=0.8*md[i]&&mc[i]?+(s/mc[i]).toFixed(2):null);
+ draw('c3',{type:'bar',data:{labels:MESI,datasets:[{label:'Anomalia mensile di Tm (°C)',data:mon,backgroundColor:mon.map(v=>v>=0?'#d6453d':'#3a78c2')}]},
+  options:{plugins:{title:{display:true,text:`${lab}: anomalia media mensile (mesi con < 80% di dati omessi)`}}}});
+ // serie storica
+ const y0=Math.min(...A.map(r=>r.year)),y1=Math.max(...A.map(r=>r.year)),yrs=[];for(let y=y0;y<=y1;y++)yrs.push(y);
+ const get=(y)=>A.find(r=>r.year===y);
+ const bg=(r,okKey,v)=>!r?'#0000':(!r[okKey]||r.partial_year)?'#bbb':(v>=0?'#d6453d':'#3a78c2');
+ const band={from:String(new Date(P.source_change).getUTCFullYear())};
+ draw('c4',{type:'bar',data:{labels:yrs.map(String),datasets:[{label:'Anomalia annua di Tm (°C)',
+   data:yrs.map(y=>get(y)?.tm_anom??null),backgroundColor:yrs.map(y=>bg(get(y),'ok_year',get(y)?.tm_anom))}]},
+  options:{plugins:{srcBand:band,legend:{display:false},title:{display:true,text:`${D.label}: anomalia media annua vs ${P.base.join('-')} (anni mancanti = spazi vuoti)`},
+   tooltip:{callbacks:{afterLabel:c=>{const r=get(+c.label);return r?`copertura ${(100*r.cov).toFixed(0)}% · ${r.source}`:''}}}}}});
+ draw('c5',{type:'bar',data:{labels:yrs.map(String),datasets:[
+  {label:'Notti tropicali',data:yrs.map(y=>get(y)?.tr??null),backgroundColor:yrs.map(y=>{const r=get(y);return !r?'#0000':(!r.ok_summer||r.partial_year)?'#bbb':'#3a78c2'})},
+  {label:'Giorni in ondata di calore',data:yrs.map(y=>get(y)?.hw_days??null),backgroundColor:yrs.map(y=>{const r=get(y);return !r?'#0000':(!r.ok_summer||r.partial_year)?'#ddd':'#d6453d'})}]},
+  options:{plugins:{srcBand:band,legend:{labels:{generateLabels:c=>[['Notti tropicali','#3a78c2'],['Giorni in ondata di calore','#d6453d']].map(([t,col],i)=>({text:t,fillStyle:col,strokeStyle:col,hidden:!c.isDatasetVisible(i),datasetIndex:i}))}},title:{display:true,text:`${D.label}: notti tropicali e giorni in ondata di calore per anno`},
+   tooltip:{callbacks:{afterLabel:c=>{const r=get(+c.label);return r?`copertura mag-set ${(100*r.cov_summer).toFixed(0)}% · ${r.source}`:''}}}}}});
+ st.textContent=` Stazione ${D.station} (WMO ${D.wmo}, ${D.elev} m) · dati ${D.start} → ${D.end}`;
+ }catch(e){st.textContent=" Errore: "+e.message;console.error(e)}
+}
+
+function compare(){
+ const key=$('ind').value,sm=$('smooth').checked,P=META.params;
+ const okKey=key==='tm_anom'||key==='su'?'ok_year':'ok_summer';
+ const all=META.annual,y0=Math.min(...all.map(r=>r.year)),y1=Math.max(...all.map(r=>r.year)),yrs=[];for(let y=y0;y<=y1;y++)yrs.push(y);
+ const ds=Object.keys(META.cities).map((k,i)=>{
+  const A=META.annual.filter(r=>r.city===k);
+  let v=yrs.map(y=>{const r=A.find(x=>x.year===y);return(r&&r[okKey]&&!r.partial_year)?r[key]:null});
+  if(sm)v=v.map((_,i)=>{let s=0,n=0;for(let j=i-5;j<=i+5;j++)if(j>=0&&j<v.length&&v[j]!=null){s+=v[j];n++}return n>=8?+(s/n).toFixed(2):null});
+  return{label:META.cities[k],data:v,borderColor:PAL[i%PAL.length],backgroundColor:PAL[i%PAL.length],pointRadius:sm?0:2,borderWidth:1.6,spanGaps:false};});
+ draw('c6',{type:'line',data:{labels:yrs.map(String),datasets:ds},
+  options:{plugins:{srcBand:{from:String(new Date(P.source_change).getUTCFullYear())},title:{display:true,text:$('ind').selectedOptions[0].text+(sm?' – media mobile 11 anni':'')}},
+   scales:{x:{ticks:{maxTicksLimit:16}}}}});
+}
+
+function tables(){
+ const C=META.cities,q=META.qc;
+ const cols=[['tmax_fuori_limiti','Tmax fuori limiti'],['tmin_fuori_limiti','Tmin fuori limiti'],['tmax_spike','Tmax spike freddi scartati'],['tmin_spike','Tmin spike freddi scartati'],
+  ['tmax_caldi_sospetti_tenuti','Tmax estremi caldi segnalati (tenuti)'],['tmin_caldi_sospetti_tenuti','Tmin estremi caldi segnalati (tenuti)'],['copertura_base_pct','Copertura 1991-2020 (%)']];
+ let h='<tr><th>Città</th>'+cols.map(c=>`<th>${c[1]}</th>`).join('')+'<th>Anni con copertura &lt; 90%</th></tr>';
+ q.forEach(r=>{const bad=META.annual.filter(a=>a.city===r.city&&!a.ok_year).map(a=>a.year);
+  h+=`<tr><td>${C[r.city]}</td>`+cols.map(c=>`<td>${r[c[0]]}</td>`).join('')+`<td style="text-align:left">${bad.join(', ')}</td></tr>`;});
+ $('qc').innerHTML=h;
+ $('qcnote').innerHTML="Gli estremi caldi oltre +5σ sono tenuti perché a Palermo lo scirocco produce picchi reali di un giorno; vanno verificati a mano: "+
+  META.warm_flags.map(w=>`${C[w.city].split(' (')[0]} ${w.date} ${w.var} ${w.value} °C`).join('; ')+". Il 1972 manca per tutte le stazioni. Precipitazione esclusa: i valori GSOD contengono picchi di 255-313 mm incompatibili con il clima delle stazioni.";
+ let d='<tr><th>Città</th><th>temp−Tm 2015-24</th><th>temp−Tm 2025-26</th><th>Δ</th><th>Escursione 2015-24</th><th>Escursione 2025-26</th><th>Δ</th></tr>';
+ META.diag.forEach(r=>{d+=`<tr><td>${C[r.city]}</td><td>${r['temp−Tm 2015-24']}</td><td>${r['temp−Tm 2025-26']}</td><td><b>${fmt(r['Δ temp−Tm'],2)}</b></td><td>${r['DTR 2015-24']}</td><td>${r['DTR 2025-26']}</td><td><b>${fmt(r['Δ DTR'],2)}</b></td></tr>`});
+ $('diag').innerHTML=d;
+ const P=META.params;
+ $('method').innerHTML=`Tm=(Tmax+Tmin)/2. Normale: media ${P.base.join('-')} per giorno di calendario su finestra mobile di ${P.win} giorni. Soglia ondate: ${P.p}° percentile di Tmax per giorno di calendario, stessa finestra e periodo, senza bootstrap. Ondata di calore: almeno ${P.hw_min_days} giorni consecutivi con Tmax sopra soglia, maggio-settembre; un giorno mancante interrompe la sequenza. Notte tropicale: Tmin &gt; ${P.tr_thr} °C (ETCCDI TR) su valori arrotondati a 0,1 °C; molti valori synop sono a grado intero, quindi la scelta &gt; o ≥ sposta il conteggio di diverse notti l'anno. Anno valido se ≥ ${100*P.cov_min}% dei giorni ha Tmax e Tmin (per notti tropicali e ondate: maggio-settembre). QC: limiti fisici, Tmax&lt;Tmin, valori freddi isolati oltre −${P.spike_sigma}σ. Il giorno più recente di ogni serie è scartato perché parziale. Dati elaborati il ${META.generated}.`;
+ document.querySelectorAll('.p-hw').forEach(e=>e.textContent=P.hw_min_days);
+}
+
+(async()=>{
+ if(typeof Chart==='undefined'){$('status').textContent=" Errore: Chart.js non caricato (serve la connessione a internet).";return;}
+ try{
+  if(location.protocol==='file:')throw new Error('file');
+  const r=await fetch('data/meta.json');if(!r.ok)throw new Error('meta.json non trovato');META=await r.json();
+ }catch(_){
+  try{await loadScript('data/data.js');META=window.CLIMA_DATA.meta;}
+  catch(e){$('status').textContent=" Errore: "+e.message;return;}
+ }
+ for(const k in META.cities)$('city').add(new Option(META.cities[k],k));
+ $('city').value='roma';fillYears();
+ $('city').onchange=()=>{fillYears();run()};$('year').onchange=run;
+ $('ind').onchange=compare;$('smooth').onchange=compare;
+ tables();compare();run();
+})();
+</script></body></html>
